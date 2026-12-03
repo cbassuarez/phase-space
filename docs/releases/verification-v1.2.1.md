@@ -32,9 +32,23 @@ with separate application identity and temporary default data/project/output
 paths to protect existing user files. Those test-path changes are absent from
 the release source. The production bundle remains unchanged after review builds.
 
-Native startup also produced a valid `.phsp` autosave. Automated desktop control
-could not attach reliably to the review window; direct rendering and project
-Save/Open acceptance is being checked separately before publication.
+Direct checks in the packaged macOS review app passed:
+
+- Visible Thomas rendering and the native Rust/Rayon backend reported ready.
+- Save/Open restored Thomas after switching to another system; recovery opened
+  a valid native autosave.
+- Still export wrote a valid 320 by 240 PNG, independently checked on disk.
+- A small valid attractor imported and saved. An import missing `params` was
+  rejected while preserving the previous draft.
+- A blocked test-library directory caused an explicit save error and retained
+  the edited draft. The previous saved bytes stayed unchanged. Restoring the
+  directory and retrying saved successfully.
+- After a full quit and relaunch, Dark mode and the revised attractor, equations
+  and integration settings persisted.
+
+The review app was closed afterward, and existing production data was unchanged.
+System `ffmpeg` was unavailable on this Mac and sequence encoding correctly
+reported that limitation; encoding itself was not exercised.
 
 The release workflow repeats fresh-WASM, native-save and numerical tests on
 macOS, Windows and Linux. It builds the immutable tag commit, uploads artifacts

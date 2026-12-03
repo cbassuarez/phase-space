@@ -59,7 +59,7 @@ jobs:
       matrix:
         include:
           - platform: macos
-            os: macos-14
+            os: macos-15
           - platform: linux
             os: ubuntu-22.04
           - platform: windows
@@ -107,7 +107,7 @@ jobs:
           git diff --exit-code -- Cargo.lock package-lock.json web/package-lock.json
 
       - name: Configure macOS signing
-        if: matrix.os == 'macos-14'
+        if: matrix.platform == 'macos'
         shell: bash
         env:
           APPLE_CERTIFICATE_SECRET: ${{ secrets.APPLE_CERTIFICATE }}
