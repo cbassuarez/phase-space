@@ -5,11 +5,11 @@ import { controlFocusRing, controlTransition } from "./controls/controlStyles";
 
 const OPTIONS: { id: Theme; label: string; Icon: typeof Sun }[] = [
   { id: "light", label: "Light", Icon: Sun },
-  { id: "dim", label: "Dim", Icon: Moon },
+  { id: "dim", label: "Dark", Icon: Moon },
 ];
 
 /**
- * Global light/dim theme switch for the top bar. Two-segment toggle: the active
+ * Global light/dark mode switch for the top bar. Two-segment toggle: the active
  * side carries the control-active fill; icons (sun / moon) make the meaning
  * legible even when the labels are hidden on narrow widths.
  */
@@ -20,7 +20,7 @@ export function ThemeSwitch() {
     <div
       role="group"
       aria-label="Theme"
-      className="inline-flex items-center gap-0.5 rounded-[9px] border border-[color:var(--ps-control-border)] bg-[color:var(--ps-control-group-bg)] p-0.5 [box-shadow:var(--ps-control-group-shadow)]"
+      className="inline-flex items-center gap-0.5 rounded-none border border-[color:var(--ps-control-border)] bg-[color:var(--ps-control-group-bg)] p-0.5 [box-shadow:var(--ps-control-group-shadow)]"
     >
       {OPTIONS.map(({ id, label, Icon }) => {
         const active = theme === id;
@@ -30,9 +30,9 @@ export function ThemeSwitch() {
             type="button"
             onClick={() => setTheme(id)}
             aria-pressed={active}
-            title={`${label} theme`}
+            title={`${label} mode`}
             className={clsx(
-              "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-[7px] border px-2 text-[11px] font-medium leading-none outline-none",
+              "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-none border px-2 text-[11px] font-medium leading-none outline-none",
               controlTransition,
               controlFocusRing,
               active

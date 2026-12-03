@@ -716,7 +716,7 @@ function ModulationSection({ compact = false }: { compact?: boolean }) {
               "inline-flex h-8 min-w-[118px] items-center justify-center gap-1.5 rounded-full px-2.5 text-[10px] font-semibold lowercase tracking-tight outline-none transition disabled:opacity-45",
               controlFocusRing,
               audioEnabled
-                ? "bg-[color:var(--ps-control-selected-bg)] text-[color:var(--ps-control-selected-marker)] [box-shadow:0_0_0_1px_var(--ps-control-selected-border),0_0_12px_rgba(59,130,246,0.22)]"
+                ? "bg-[color:var(--ps-control-selected-bg)] text-[color:var(--ps-control-selected-marker)] [box-shadow:0_0_0_1px_var(--ps-control-selected-border),0_0_12px_var(--ps-control-glow,rgba(59,130,246,0.22))]"
                 : "bg-[color:var(--ps-control-fill)] text-[color:var(--ps-text-muted)] hover:text-[color:var(--ps-text-soft)]"
             )}
           >
@@ -844,7 +844,7 @@ function ModulationSection({ compact = false }: { compact?: boolean }) {
               {`${levelDb} dB`}
             </span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80 shadow-inner dark:bg-slate-800/80">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80 shadow-inner dark:bg-neutral-800/80">
             <div
               className={clsx("h-full", meterColor)}
               style={{ width: `${levelWidth}%` }}

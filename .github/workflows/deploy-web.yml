@@ -28,12 +28,17 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "lts/*"
+          node-version: 22
           cache: "npm"
           cache-dependency-path: web/package-lock.json
 
       - name: Install dependencies
-        run: npm install --no-fund --no-audit
+        run: npm ci --no-fund --no-audit
+
+      - name: Verify versions and release guards
+        run: |
+          node ../scripts/verify-release-version.mjs
+          node --test ../scripts/test-release-guards.mjs
 
       - name: Lint
         run: npm run lint
@@ -42,12 +47,18 @@ jobs:
         run: rustup target add wasm32-unknown-unknown
 
       - name: Install wasm-pack
-        run: |
-          curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+        uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.13.1
 
       - name: Build
         run: npm run build
+
+      - name: Reliability checks against fresh WASM
+        run: npm run test:reliability
+
+      - name: Verify lockfiles stayed unchanged
+        run: git diff --exit-code -- ../Cargo.lock ../package-lock.json package-lock.json
 
       - name: SPA fallback for GitHub Pages
         run: |

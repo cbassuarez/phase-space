@@ -1,9 +1,10 @@
 {
   "name": "phase-space",
-  "version": "1.1.1",
+  "version": "1.2.1",
   "private": true,
   "scripts": {
     "lint": "tsc --noEmit --skipLibCheck --noImplicitAny false --strictNullChecks false",
+    "test:reliability": "node scripts/test-attractor-reliability.mjs && node scripts/test-wasm-lifecycle.mjs",
     "build:wasm": "node scripts/build-wasm.mjs",
     "dev": "npm run build:wasm && vite",
     "build": "npm run build:wasm && vite build",

@@ -8,6 +8,7 @@ import React, {
   useState,
 } from "react";
 
+// "dim" is the persisted legacy identifier for the mode labelled Dark.
 export type Theme = "light" | "dim";
 
 interface ThemeContextValue {
@@ -23,12 +24,16 @@ const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : us
 
 function readInitialTheme(): Theme {
   if (typeof window === "undefined") return "light";
-  const stored = window.localStorage.getItem(STORAGE_KEY);
-  return stored === "dim" || stored === "light" ? stored : "light";
+  try {
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    return stored === "dim" || stored === "dark" ? "dim" : "light";
+  } catch {
+    return "light";
+  }
 }
 
 /**
- * Global light/dim theme. Drives the whole site: the `dark` class (so Tailwind
+ * Global light/dark mode. Drives the whole site: the `dark` class (so Tailwind
  * `dark:` utilities follow) and a `data-theme` attribute on <html>, which the
  * `.dark` CSS-variable overrides in index.css key off. The viewer reads the
  * same value as its background, so one switch themes UI chrome and canvas alike.
@@ -39,7 +44,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useIsomorphicLayoutEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", theme === "dim");
-    root.setAttribute("data-theme", theme);
+    root.setAttribute("data-theme", theme === "dim" ? "dark" : "light");
+    const chrome = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (chrome) chrome.content = theme === "dim" ? "#000000" : "#f6f7fb";
     try {
       window.localStorage.setItem(STORAGE_KEY, theme);
     } catch {

@@ -1,79 +1,110 @@
 name: Release
 
-# Builds the phase-space desktop app and attaches the bundles to the GitHub
-# release. A version tag (v*) builds all three OSes. workflow_dispatch can target
-# one platform (e.g. only=macos) to fill in a missing build without rebuilding
-# the others' assets.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build (e.g. v1.1.1)'
+        description: 'Existing release tag to build (for example v1.2.1)'
         required: true
-      only:
-        description: 'Platforms to build'
-        type: choice
-        options: [all, macos, windows, linux]
-        default: all
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: phase-space-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      matrix: ${{ steps.set.outputs.matrix }}
+      tag: ${{ steps.source.outputs.tag }}
+      sha: ${{ steps.source.outputs.sha }}
     steps:
-      - id: set
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify release source and versions
+        id: source
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          case "${{ github.event.inputs.only }}" in
-            macos)   M='{"include":[{"os":"macos-14"}]}' ;;
-            windows) M='{"include":[{"os":"windows-latest"}]}' ;;
-            linux)   M='{"include":[{"os":"ubuntu-22.04"}]}' ;;
-            *)       M='{"include":[{"os":"macos-14"},{"os":"ubuntu-22.04"},{"os":"windows-latest"}]}' ;;
-          esac
-          echo "matrix=$M" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          node scripts/verify-release-version.mjs --tag "$RELEASE_TAG"
+          node --test scripts/test-release-guards.mjs
+          expected=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          actual=$(git rev-parse HEAD)
+          test "$actual" = "$expected"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$actual" = "$GITHUB_SHA"
+          fi
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$actual" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+      matrix:
+        include:
+          - platform: macos
+            os: macos-14
+          - platform: linux
+            os: ubuntu-22.04
+          - platform: windows
+            os: windows-latest
     runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-
+          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-
       - uses: Swatinem/rust-cache@v2
-
       - name: Install wasm-pack
         uses: jetli/wasm-pack-action@v0.4.0
         with:
           version: v0.13.1
-
       - name: Install Linux dependencies
-        if: matrix.os == 'ubuntu-22.04'
+        if: matrix.platform == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-
-      - name: Install desktop (root) dependencies
-        run: npm ci
-
-      - name: Install web dependencies
-        run: npm ci --prefix web
+      - name: Install dependencies from lockfiles
+        run: |
+          npm ci
+          npm ci --prefix web
+      - name: Verify source, fresh WASM and reliability checks
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$RELEASE_SHA"
+          node scripts/verify-release-version.mjs --tag "$RELEASE_TAG"
+          npm --prefix web run lint
+          npm --prefix web run build:wasm
+          npm --prefix web run test:reliability
+          git diff --exit-code -- Cargo.lock package-lock.json web/package-lock.json
 
       - name: Configure macOS signing
         if: matrix.os == 'macos-14'
@@ -115,18 +146,103 @@ jobs:
             echo "::warning::APPLE_CERTIFICATE is not configured; macOS release will be ad-hoc signed and require Open Anyway on first launch."
           fi
 
-      - name: Build and publish
+      - name: Clear cached bundles before packaging
+        run: |
+          node -e "require('node:fs').rmSync('target/release/bundle', { recursive: true, force: true })"
+      - name: Build bundles without publishing
+        id: tauri
         uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.event.inputs.tag || github.ref_name }}
-          releaseName: phase-space ${{ github.event.inputs.tag || github.ref_name }}
-          releaseBody: |
-            Prebuilt **phase-space desktop** builds — macOS, Windows, Linux.
+          args: -- --locked
+      - name: Native filesystem and numerical regression checks
+        run: |
+          cargo test -p phase-space-desktop --release --lib --locked
+          cargo test -p phasecore --release --locked
+      - name: Collect exact build outputs and provenance
+        env:
+          TAURI_ARTIFACT_PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+          RELEASE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-release-version.mjs --tag "$RELEASE_TAG"
+          git diff --exit-code -- Cargo.lock package-lock.json web/package-lock.json
+          node scripts/release-assets.mjs collect --platform "$RELEASE_PLATFORM" --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --out release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 7
 
-            Free and open source. Same viewer as the web app, in a native window.
-
-            > macOS builds are notarized when the repository's Apple Developer signing secrets are configured. Without those secrets they are ad-hoc signed only, so Gatekeeper may require System Settings → Privacy & Security → Open Anyway on first launch.
-          releaseDraft: false
-          prerelease: false
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify all platforms before creating a release
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          git fetch --force origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$RELEASE_SHA"
+          node scripts/verify-release-version.mjs --tag "$RELEASE_TAG"
+          node scripts/release-assets.mjs verify --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --directory release-assets --checksums
+      - name: Upload privately, verify downloaded bytes, then publish
+        run: |
+          set -euo pipefail
+          was_published=false
+          if gh release view "$RELEASE_TAG" --json isDraft,targetCommitish > "$RUNNER_TEMP/existing-release.json" 2> "$RUNNER_TEMP/release-query-error.txt"; then
+            if [[ "$(jq -r .isDraft "$RUNNER_TEMP/existing-release.json")" == false ]]; then
+              # Published assets are immutable: verify an idempotent retry only.
+              was_published=true
+            else
+              test "$(jq -r .targetCommitish "$RUNNER_TEMP/existing-release.json")" = "$RELEASE_SHA"
+            fi
+          else
+            # Distinguish a missing release from an authorization/network failure.
+            status=$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --include 2>&1 || true)
+            if ! [[ "$status" == *"HTTP 404"* || "$status" == *"HTTP/2.0 404"* || "$status" == *"HTTP/1.1 404"* ]]; then
+              cat "$RUNNER_TEMP/release-query-error.txt" >&2
+              exit 1
+            fi
+            notes="docs/releases/${RELEASE_TAG}.md"
+            if [[ -f "$notes" ]]; then
+              note_args=(--notes-file "$notes")
+            else
+              note_args=(--generate-notes)
+            fi
+            gh release create "$RELEASE_TAG" --verify-tag --target "$RELEASE_SHA" --draft --title "phase-space $RELEASE_TAG" "${note_args[@]}"
+          fi
+          if [[ "$was_published" == false ]]; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          fi
+          download="$RUNNER_TEMP/release-verification"
+          mkdir -p "$download"
+          gh release download "$RELEASE_TAG" --dir "$download"
+          node scripts/release-assets.mjs verify --tag "$RELEASE_TAG" --commit "$RELEASE_SHA" --directory "$download"
+          (cd "$download" && sha256sum --check "$GITHUB_WORKSPACE/release-assets/SHA256SUMS")
+          cmp release-assets/SHA256SUMS "$download/SHA256SUMS"
+          diff -u <(find release-assets -maxdepth 1 -type f -printf '%f\n' | sort) <(find "$download" -maxdepth 1 -type f -printf '%f\n' | sort)
+          if [[ "$was_published" == false ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --latest
+          fi
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = false
+          gh release view "$RELEASE_TAG" --json url --jq .url

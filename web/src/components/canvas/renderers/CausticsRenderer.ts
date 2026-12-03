@@ -186,6 +186,8 @@ const outputFragment = `
     vec3 watery = mix(vec3(0.02, 0.05, 0.12), vec3(0.95, 1.0, 1.0), tone);
     vec3 color  = mix(watery, lit, 0.78) * (0.65 + tone * 0.7) * uIntensity;
 
+    // Empty field is true black; retain the caustic palette where energy exists.
+    color *= smoothstep(0.0, 0.01, tone);
     gl_FragColor = vec4(psFilmicToneMap(color * uExposure), 1.0);
   }
 `;

@@ -170,36 +170,94 @@ export function validationInput(def: AttractorDef, paramValues?: Record<string, 
 const STORAGE_KEY = "phase-space.attractors";
 
 export function loadUserAttractors(): AttractorDef[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const list = JSON.parse(raw) as AttractorDef[];
-    return Array.isArray(list) ? list.map((d) => ({ ...d, source: "local" as const })) : [];
-  } catch {
-    return [];
-  }
+  const raw = localStorage.getItem(STORAGE_KEY);
+  return raw === null ? [] : parseAttractorLibrary(raw);
 }
 
 export function saveUserAttractors(list: AttractorDef[]): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  } catch {
-    /* quota / disabled storage — non-fatal */
-  }
+  // Callers must not update saved state or confirm success until this succeeds.
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(validateAttractorLibrary(list)));
+}
+
+/** Validate persisted/project libraries through the same import boundary. */
+export function parseAttractorLibrary(json: string): AttractorDef[] {
+  return validateAttractorLibrary(JSON.parse(json));
+}
+
+function validateAttractorLibrary(value: unknown): AttractorDef[] {
+  if (!Array.isArray(value)) throw new Error("Not an attractor library");
+  return value.map((def) => parseManifest(JSON.stringify(def)));
+}
+
+export interface AttractorLibraryPersistence {
+  load: () => AttractorDef[] | Promise<AttractorDef[]>;
+  save: (list: AttractorDef[]) => void | Promise<void>;
+}
+
+/**
+ * One ordered read/modify/commit stream, shared across viewer mounts. A rejected load
+ * never becomes an empty library, and a rejected write never advances the
+ * committed snapshot. Later queued edits use the last durable revision.
+ */
+export function createAttractorLibraryStore(persistence: AttractorLibraryPersistence) {
+  let committed: AttractorDef[] | null = null;
+  let loading: Promise<AttractorDef[]> | null = null;
+  let queue: Promise<void> = Promise.resolve();
+  const copy = (list: AttractorDef[]) => validateAttractorLibrary(list);
+
+  const ensureLoaded = async (): Promise<AttractorDef[]> => {
+    if (committed !== null) return committed;
+    if (!loading) {
+      loading = Promise.resolve().then(() => persistence.load()).then((list) => {
+        committed = copy(list);
+        return committed;
+      }).catch((error) => {
+        loading = null;
+        throw error;
+      });
+    }
+    return loading;
+  };
+
+  const update = (change: (list: AttractorDef[]) => AttractorDef[]): Promise<AttractorDef[]> => {
+    const operation = queue.then(async () => {
+      const next = copy(change(copy(await ensureLoaded())));
+      await persistence.save(copy(next));
+      committed = next;
+      return copy(next);
+    });
+    // A failed edit is returned to its caller without poisoning future retry.
+    queue = operation.then(() => undefined, () => undefined);
+    return operation;
+  };
+
+  return {
+    load: (): Promise<AttractorDef[]> => queue.then(async () => copy(await ensureLoaded())),
+    update,
+  };
+}
+
+export function upsertAttractorList(list: AttractorDef[], def: AttractorDef): AttractorDef[] {
+  const next = [...list];
+  const i = list.findIndex((d) => d.id === def.id);
+  const clean = { ...def, source: "local" as const };
+  if (i >= 0) next[i] = clean;
+  else next.push(clean);
+  return next;
+}
+
+export function deleteAttractorFromList(list: AttractorDef[], id: string): AttractorDef[] {
+  return list.filter((d) => d.id !== id);
 }
 
 export function upsertUserAttractor(def: AttractorDef): AttractorDef[] {
-  const list = loadUserAttractors();
-  const i = list.findIndex((d) => d.id === def.id);
-  const clean = { ...def, source: "local" as const };
-  if (i >= 0) list[i] = clean;
-  else list.push(clean);
+  const list = upsertAttractorList(loadUserAttractors(), def);
   saveUserAttractors(list);
   return list;
 }
 
 export function deleteUserAttractor(id: string): AttractorDef[] {
-  const list = loadUserAttractors().filter((d) => d.id !== id);
+  const list = deleteAttractorFromList(loadUserAttractors(), id);
   saveUserAttractors(list);
   return list;
 }
@@ -216,11 +274,56 @@ export function exportJSON(def: AttractorDef): string {
   return JSON.stringify(toManifest(def), null, 2);
 }
 
-export function parseManifest(json: string): AttractorDef {
-  const obj = JSON.parse(json) as AttractorDef;
-  if (!obj || !obj.equations || !obj.equations.dx) {
-    throw new Error("Not an attractor manifest");
+function validateManifest(value: unknown): asserts value is AttractorDef {
+  const object = (v: unknown): v is Record<string, unknown> =>
+    v !== null && typeof v === "object" && !Array.isArray(v);
+  const text = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+  const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  const integer = (v: unknown): v is number => finite(v) && Number.isSafeInteger(v);
+  const check = (valid: boolean, field: string) => {
+    if (!valid) throw new Error(`Not an attractor manifest: invalid ${field}`);
+  };
+
+  if (!object(value)) throw new Error("Not an attractor manifest");
+  check(value.schema === ATTRACTOR_SCHEMA, "schema");
+  check(text(value.id), "id");
+  check(text(value.name), "name");
+  for (const field of ["author", "description", "license"] as const) {
+    check(value[field] === undefined || typeof value[field] === "string", field);
   }
+  check(value.version === undefined || (integer(value.version) && value.version > 0), "version");
+
+  const equations = value.equations;
+  check(object(equations) && ["dx", "dy", "dz"].every((key) => text(equations[key])), "equations");
+  check(Array.isArray(value.params), "params");
+  if (Array.isArray(value.params)) {
+    for (const param of value.params) {
+      check(object(param) && text(param.name) && finite(param.default), "parameter");
+      if (!object(param)) continue;
+      check(param.min === undefined || finite(param.min), "parameter minimum");
+      check(param.max === undefined || finite(param.max), "parameter maximum");
+      check(!finite(param.min) || !finite(param.max) || param.min <= param.max, "parameter range");
+    }
+  }
+  check(Array.isArray(value.seeds) && value.seeds.length > 0, "seeds");
+  if (Array.isArray(value.seeds)) {
+    for (const seed of value.seeds) {
+      check(object(seed) && Array.isArray(seed.x) && seed.x.length === 3 && seed.x.every(finite), "seed coordinates");
+    }
+  }
+  const integrator = value.integrator;
+  check(object(integrator), "integrator");
+  if (object(integrator)) {
+    check(finite(integrator.dt) && integrator.dt > 0, "dt");
+    check(integer(integrator.steps) && integrator.steps > 0, "steps");
+    check(integrator.discardInitial === undefined || (integer(integrator.discardInitial) && integrator.discardInitial >= 0), "discardInitial");
+    check(integrator.maxRadius === undefined || (finite(integrator.maxRadius) && integrator.maxRadius > 0), "maxRadius");
+  }
+}
+
+export function parseManifest(json: string): AttractorDef {
+  const obj: unknown = JSON.parse(json);
+  validateManifest(obj);
   return { ...obj, schema: ATTRACTOR_SCHEMA, source: "local" };
 }
 

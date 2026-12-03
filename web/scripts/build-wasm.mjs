@@ -40,5 +40,6 @@ process.exit(
     "--target", "web",
     "--out-dir", "../web/src/wasm",
     "--out-name", "phasewasm",
+    "--", "--locked",
   ])
 );

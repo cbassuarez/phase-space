@@ -42,7 +42,7 @@ export function getRenderQuality(resolution: Resolution): RenderQuality {
 }
 
 export function getViewportBackgroundColor(_style: RenderStyle, background: Background): string {
-  const darkBase = "#0e1019";
+  const darkBase = "#000000";
   const lightBase = "#f1f3fb";
   const dimBase = "#000000";
 

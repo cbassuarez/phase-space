@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getDefaultSceneJSON } from "../data/defaultScenes";
 import type { SceneSpec, SystemId, Trajectories } from "../types";
+import { sceneForRust } from "../utils/sceneBridge";
 
 export interface AttractorExprError {
   message: string;
@@ -19,6 +20,7 @@ type WasmEngineClass = new () => {
   integrate_scene: (sceneJson: string) => Trajectories;
   integrate_scene_value: (scene: unknown) => Trajectories;
   validate_attractor: (input: string) => unknown;
+  free: () => void;
 };
 
 interface PhaseWasmApi {
@@ -26,29 +28,22 @@ interface PhaseWasmApi {
   default: () => Promise<unknown>;
 }
 
-const wasmRenderStyleMap: Record<string, string> = {
-  line: "path-trace",
-  cells: "volumetric-cloud",
-  "photon-weave": "neon-filaments",
-  caustics: "crt-scope",
-  ribbon: "ribbon",
-  "volumetric-cloud": "volumetric-cloud",
-};
-
-function sceneForWasm(scene: SceneSpec): Record<string, unknown> {
-  const wasmScene = JSON.parse(JSON.stringify(scene)) as Record<string, unknown>;
-  delete wasmScene.camera;
-  const view = wasmScene.view as Record<string, unknown> | undefined;
-  if (view) {
-    const renderStyle = view.render_style;
-    if (renderStyle) {
-      view.render_style = wasmRenderStyleMap[String(renderStyle)];
-    }
-    if (view.background === "dim") {
-      view.background = "dark";
-    }
+// Generated bindings cache completed initialization, not a pending one. Share
+// the entire load so every owner uses the same module exports and WASM memory.
+let phaseWasmInitialization: Promise<PhaseWasmApi> | null = null;
+function initializePhaseWasm(): Promise<PhaseWasmApi> {
+  if (!phaseWasmInitialization) {
+    phaseWasmInitialization = (async () => {
+      const wasmModule: PhaseWasmApi = await import("../wasm/phasewasm");
+      await wasmModule.default();
+      return wasmModule;
+    })().catch((error) => {
+      // A failed load must not permanently prevent a later mount from retrying.
+      phaseWasmInitialization = null;
+      throw error;
+    });
   }
-  return wasmScene;
+  return phaseWasmInitialization;
 }
 
 type EngineInstance = {
@@ -63,12 +58,13 @@ export function usePhaseWasmEngine() {
 
   useEffect(() => {
     let mounted = true;
+    let owner: InstanceType<WasmEngineClass> | null = null;
     async function init() {
       try {
-        const wasmModule: PhaseWasmApi = await import("../wasm/phasewasm");
-        await wasmModule.default();
-        const wasmEngine = new wasmModule.WasmEngine();
+        const wasmModule = await initializePhaseWasm();
         if (!mounted) return;
+        const wasmEngine = new wasmModule.WasmEngine();
+        owner = wasmEngine;
         setEngine({
           integrate_scene_value: wasmEngine.integrate_scene_value.bind(wasmEngine),
           validate_attractor: wasmEngine.validate_attractor.bind(wasmEngine),
@@ -83,6 +79,11 @@ export function usePhaseWasmEngine() {
     init();
     return () => {
       mounted = false;
+      // Keep the raw owner, not just its bound methods. Clearing before free
+      // makes repeated cleanup harmless and unregisters its generated finalizer.
+      const released = owner;
+      owner = null;
+      released?.free();
     };
   }, []);
 
@@ -94,7 +95,7 @@ export function usePhaseWasmEngine() {
       },
       integrateScene: (sceneJson: string): { trajectories: Trajectories; scene: SceneSpec } => {
         const scene = JSON.parse(sceneJson) as SceneSpec;
-        const trajectories = engine.integrate_scene_value(sceneForWasm(scene)) as Trajectories;
+        const trajectories = engine.integrate_scene_value(sceneForRust(scene)) as Trajectories;
         return { trajectories, scene };
       },
       // Validate user-defined attractor equations. Input is

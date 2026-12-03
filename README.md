@@ -28,6 +28,10 @@
 ![phase-space viewer hero](docs/media/phase-space-hero.png)
 -->
 
+## Desktop downloads
+
+[Download the latest macOS, Windows, or Linux release](https://github.com/cbassuarez/phase-space/releases/latest).
+
 ## Live viewer
 
 **▶ Try it in your browser**

@@ -219,7 +219,7 @@ export function InspectorPanel() {
                 <Row label="Render" value={renderStyle} />
                 <Row label="Transmission" value={materialTransmission.toFixed(2)} />
                 <Row label="Palette" value={palette} />
-                <Row label="Theme" value={background} />
+                <Row label="Theme" value={background === "light" ? "light" : "dark"} />
                 <Row label="Resolution" value={resolution} />
                 <Row
                   label="Integrator"

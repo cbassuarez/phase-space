@@ -4,14 +4,16 @@
     <meta charset="UTF-8" />
     <title>phase-space viewer</title>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!-- Apply the saved theme before paint to avoid a light flash for dim users. -->
+    <meta name="theme-color" content="#f6f7fb" />
+    <!-- Apply the saved theme before paint to avoid a light flash in dark mode. -->
     <script>
       (function () {
         try {
           var t = localStorage.getItem("ps-theme");
-          var theme = t === "dim" || t === "light" ? t : "light";
-          document.documentElement.classList.toggle("dark", theme === "dim");
+          var theme = t === "dim" || t === "dark" ? "dark" : "light";
+          document.documentElement.classList.toggle("dark", theme === "dark");
           document.documentElement.setAttribute("data-theme", theme);
+          document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#000000" : "#f6f7fb";
         } catch (e) {}
       })();
     </script>
@@ -45,7 +47,7 @@
     />
 
     <!-- Optional but recommended for theming on mobile -->
-    <meta name="theme-color" content="#050814" />
+
   </head>
   <body class="bg-[color:var(--ps-bg)]">
     <div id="root"></div>

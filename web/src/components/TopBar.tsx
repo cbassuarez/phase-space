@@ -109,7 +109,7 @@ function TopBar() {
           </nav>
           {audioDevices.supportsSetSinkId ? (
             <div className="hidden items-center gap-1 text-xs lg:flex">
-              <span className="text-slate-500 dark:text-slate-400">Output:</span>
+              <span className="text-slate-500 dark:text-neutral-400">Output:</span>
               <select
                 value={audioDevices.selectedOutputId}
                 onChange={(e) => audioDevices.setOutputDevice(e.target.value)}
@@ -124,7 +124,7 @@ function TopBar() {
               </select>
             </div>
           ) : (
-            <span className="hidden text-xs text-slate-500 dark:text-slate-400 lg:inline">
+            <span className="hidden text-xs text-slate-500 dark:text-neutral-400 lg:inline">
               Output: System default
             </span>
           )}

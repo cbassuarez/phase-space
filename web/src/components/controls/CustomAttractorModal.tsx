@@ -104,6 +104,8 @@ export default function CustomAttractorModal({ initial }: { initial: AttractorDe
   const [notice, setNotice] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importText, setImportText] = useState("");
+  const [pendingAction, setPendingAction] = useState<"save" | "install" | "delete" | null>(null);
+  const libraryBusyRef = useRef(false);
 
   const isSaved = useMemo(() => customAttractors.some((d) => d.id === def.id), [customAttractors, def.id]);
   const installedById = useMemo(
@@ -152,14 +154,24 @@ export default function CustomAttractorModal({ initial }: { initial: AttractorDe
     });
   };
 
-  const onSave = () => {
-    const named = {
-      ...def,
-      id: def.id.startsWith("local/") || isSaved ? def.id : `local/${slugify(def.name)}-${Date.now().toString(36)}`,
-    };
-    saveCustomAttractor(named);
-    setDef(named);
-    flash("Saved to My attractors");
+  const onSave = async () => {
+    if (libraryBusyRef.current) return;
+    libraryBusyRef.current = true;
+    setPendingAction("save");
+    try {
+      const named = {
+        ...def,
+        id: def.id.startsWith("local/") || isSaved ? def.id : `local/${slugify(def.name)}-${Date.now().toString(36)}`,
+      };
+      await saveCustomAttractor(named);
+      setDef(named);
+      flash("Saved to My attractors");
+    } catch {
+      flash("Save failed. Your draft is still open; copy JSON or retry.");
+    } finally {
+      libraryBusyRef.current = false;
+      setPendingAction(null);
+    }
   };
 
   const onExport = async () => {
@@ -192,11 +204,36 @@ export default function CustomAttractorModal({ initial }: { initial: AttractorDe
     }
   };
 
-  const onInstallCommunity = (candidate: AttractorDef) => {
+  const onInstallCommunity = async (candidate: AttractorDef) => {
+    if (libraryBusyRef.current) return;
+    libraryBusyRef.current = true;
+    setPendingAction("install");
     const installed = { ...candidate, source: "local" as const };
-    installCommunityAttractor(installed);
-    setDef(installed);
-    flash("Installed to My attractors");
+    try {
+      await installCommunityAttractor(installed);
+      setDef(installed);
+      flash("Installed to My attractors");
+    } catch {
+      flash("Install failed. Try again when storage is available.");
+    } finally {
+      libraryBusyRef.current = false;
+      setPendingAction(null);
+    }
+  };
+
+  const onDelete = async () => {
+    if (libraryBusyRef.current) return;
+    libraryBusyRef.current = true;
+    setPendingAction("delete");
+    try {
+      await deleteCustomAttractor(def.id);
+      closeAttractorEditor();
+    } catch {
+      flash("Delete failed. The saved attractor is unchanged. Try again.");
+    } finally {
+      libraryBusyRef.current = false;
+      setPendingAction(null);
+    }
   };
 
   const openInstalledCommunity = (candidate: AttractorDef) => {
@@ -265,7 +302,9 @@ export default function CustomAttractorModal({ initial }: { initial: AttractorDe
         })}
       </div>
 
-      <div className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-b-[12px] border border-[color:var(--ps-border-subtle)] bg-[color:var(--ps-panel-bg)] p-3">
+      <div className="relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-b-[12px] border border-[color:var(--ps-border-subtle)] bg-[color:var(--ps-panel-bg)] p-3" aria-busy={pendingAction !== null}>
+      {pendingAction && <div role="status" className="text-[11px] text-[color:var(--ps-text-soft)]">{pendingAction === "save" ? "Saving…" : pendingAction === "install" ? "Installing…" : "Deleting…"}</div>}
+      <fieldset disabled={pendingAction !== null} className="m-0 flex min-w-0 flex-1 flex-col gap-3 border-0 p-0">
       {notice && <div className="rounded-md bg-[color:var(--ps-control-bg)] px-2 py-1 text-[11px] text-[color:var(--ps-text-soft)]">{notice}</div>}
 
       {activePane === "editor" ? (
@@ -438,10 +477,7 @@ export default function CustomAttractorModal({ initial }: { initial: AttractorDe
           {isSaved && (
             <button
               type="button"
-              onClick={() => {
-                deleteCustomAttractor(def.id);
-                closeAttractorEditor();
-              }}
+              onClick={onDelete}
               className={commandButtonClass(false, { size: "sm" })}
             >
               Delete
@@ -505,6 +541,7 @@ export default function CustomAttractorModal({ initial }: { initial: AttractorDe
           )}
         </div>
       )}
+      </fieldset>
       </div>
       </motion.aside>
     </motion.div>
